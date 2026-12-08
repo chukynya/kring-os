@@ -1,12 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
-/*
- * Parent Round-Robin (RR) time-sharing scheduler implementation
- *
- * Uses an interval timer (setitimer with ITIMER_REAL -> SIGALRM) to enforce
- * a fixed time quantum. On each timer interrupt, the scheduler preempts the
- * running child with SIGSTOP and resumes the next runnable child with SIGCONT.
- */
-
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
@@ -22,15 +13,11 @@
 
 #include "scheduler.h"
 
-/*
- * log_kernel_event - Write scheduler transition to /proc/timeshare
- * @fmt: Printf-style format string for the kernel telemetry event
- *
- * Uses POSIX open(), write(), and close() system calls to pass scheduler
- * state transitions into the timeshare_kmod kernel module when loaded.
- * Silently returns if /proc/timeshare is unavailable so user-space
- * execution succeeds without root privileges.
- */
+static volatile sig_atomic_t timer_expired;
+static volatile sig_atomic_t child_exited;
+static volatile sig_atomic_t stop_requested;
+
+/* Forward transition events to /proc/timeshare when kernel module is loaded */
 static void log_kernel_event(const char *fmt, ...)
 {
 	char buf[128];
@@ -57,47 +44,24 @@ static void log_kernel_event(const char *fmt, ...)
 	close(fd);
 }
 
-/* Asynchronous flags updated by POSIX signal handlers */
-static volatile sig_atomic_t timer_expired;
-static volatile sig_atomic_t child_exited;
-static volatile sig_atomic_t stop_requested;
-
-/*
- * sigalrm_handler - Handle periodic timer interrupt (SIGALRM)
- * @sig: Signal number (unused)
- */
 static void sigalrm_handler(int sig)
 {
 	(void)sig;
 	timer_expired = 1;
 }
 
-/*
- * sigchld_handler - Wake scheduler when a child terminates (SIGCHLD)
- * @sig: Signal number (unused)
- */
 static void sigchld_handler(int sig)
 {
 	(void)sig;
 	child_exited = 1;
 }
 
-/*
- * sigterm_handler - Handle termination signals (SIGINT, SIGTERM)
- * @sig: Signal number (unused)
- */
 static void sigterm_handler(int sig)
 {
 	(void)sig;
 	stop_requested = 1;
 }
 
-/*
- * proc_state_name - Convert enum proc_state to human-readable string
- * @state: Process state value
- *
- * Return: Constant string name for @state.
- */
 const char *proc_state_name(enum proc_state state)
 {
 	switch (state) {
@@ -114,18 +78,12 @@ const char *proc_state_name(enum proc_state state)
 	}
 }
 
-/*
- * setup_signal_handlers - Register SIGALRM, SIGCHLD, SIGINT, and SIGTERM
- *
- * Return: 0 on success, -1 on error.
- */
 static int setup_signal_handlers(void)
 {
 	struct sigaction sa;
 
 	memset(&sa, 0, sizeof(sa));
 	sigemptyset(&sa.sa_mask);
-	sa.sa_flags = 0;
 
 	sa.sa_handler = sigalrm_handler;
 	sa.sa_flags = SA_RESTART;
@@ -155,12 +113,6 @@ static int setup_signal_handlers(void)
 	return 0;
 }
 
-/*
- * configure_timer - Arm or disarm the real-time interval timer
- * @quantum_ms: Time slice in milliseconds (0 to disarm the timer)
- *
- * Return: 0 on success, -1 on error.
- */
 static int configure_timer(int quantum_ms)
 {
 	struct itimerval timer;
@@ -177,13 +129,6 @@ static int configure_timer(int quantum_ms)
 	return 0;
 }
 
-/*
- * wait_for_child_stop - Wait until a child stops or exits
- * @pid:    Target child PID
- * @status: Output pointer for waitpid status
- *
- * Return: PID on success, -1 on error.
- */
 static pid_t wait_for_child_stop(pid_t pid, int *status)
 {
 	pid_t ret;
@@ -195,11 +140,6 @@ static pid_t wait_for_child_stop(pid_t pid, int *status)
 	return ret;
 }
 
-/*
- * cleanup_spawned_procs - Terminate and reap all non-terminated children
- * @ctx:   Scheduler context
- * @count: Number of children spawned in @ctx->procs
- */
 static void cleanup_spawned_procs(struct scheduler_ctx *ctx, int count)
 {
 	int i;
@@ -216,14 +156,6 @@ static void cleanup_spawned_procs(struct scheduler_ctx *ctx, int count)
 	}
 }
 
-/*
- * scheduler_init - Fork worker processes and initialize the process table
- * @ctx:        Scheduler context to initialize
- * @nr_procs:   Number of worker processes to create (1 .. MAX_PROCS)
- * @quantum_ms: Time quantum in milliseconds
- *
- * Return: 0 on success, -1 on invalid arguments or fork failure.
- */
 int scheduler_init(struct scheduler_ctx *ctx, int nr_procs, int quantum_ms)
 {
 	int step_delay_ms;
@@ -240,7 +172,7 @@ int scheduler_init(struct scheduler_ctx *ctx, int nr_procs, int quantum_ms)
 	ctx->curr_idx = -1;
 	ctx->quantum_ms = quantum_ms;
 
-	/* Each step takes ~60% of a quantum so workers need multiple slices */
+	/* Set per-step work to 60% of quantum so processes span multiple slices */
 	step_delay_ms = (quantum_ms * 3) / 5;
 	if (step_delay_ms < 1)
 		step_delay_ms = 1;
@@ -271,7 +203,6 @@ int scheduler_init(struct scheduler_ctx *ctx, int nr_procs, int quantum_ms)
 		ctx->procs[i].slices_used = 0;
 		ctx->procs[i].state = PROC_READY;
 
-		/* Parent waits until child pauses itself with raise(SIGSTOP) */
 		if (wait_for_child_stop(pid, &status) < 0 ||
 		    !WIFSTOPPED(status)) {
 			perror("waitpid");
@@ -289,12 +220,6 @@ int scheduler_init(struct scheduler_ctx *ctx, int nr_procs, int quantum_ms)
 	return 0;
 }
 
-/*
- * find_next_runnable - Select next runnable process in Round-Robin order
- * @ctx: Scheduler context
- *
- * Return: Index in @ctx->procs, or -1 if no runnable process remains.
- */
 static int find_next_runnable(const struct scheduler_ctx *ctx)
 {
 	int i;
@@ -310,13 +235,6 @@ static int find_next_runnable(const struct scheduler_ctx *ctx)
 	return -1;
 }
 
-/*
- * check_child_terminated - Non-blocking check if active child has exited
- * @ctx:  Scheduler context
- * @proc: Currently running process control block
- *
- * Return: 1 if @proc has terminated, 0 if still alive.
- */
 static int check_child_terminated(struct scheduler_ctx *ctx,
 				  struct proc_control_block *proc)
 {
@@ -341,13 +259,6 @@ static int check_child_terminated(struct scheduler_ctx *ctx,
 	return 0;
 }
 
-/*
- * preempt_running_proc - Preempt current process with SIGSTOP on timer tick
- * @ctx:  Scheduler context
- * @proc: Currently running process control block
- *
- * Return: 0 on success, -1 on error.
- */
 static int preempt_running_proc(struct scheduler_ctx *ctx,
 				struct proc_control_block *proc)
 {
@@ -385,12 +296,6 @@ static int preempt_running_proc(struct scheduler_ctx *ctx,
 	return 0;
 }
 
-/*
- * scheduler_run - Execute the main Round-Robin scheduling loop
- * @ctx: Initialized scheduler context
- *
- * Return: 0 when all worker processes have completed, -1 on error.
- */
 int scheduler_run(struct scheduler_ctx *ctx)
 {
 	if (!ctx)
@@ -469,10 +374,6 @@ int scheduler_run(struct scheduler_ctx *ctx)
 	return 0;
 }
 
-/*
- * scheduler_print_summary - Print final execution statistics table
- * @ctx: Completed scheduler context
- */
 void scheduler_print_summary(const struct scheduler_ctx *ctx)
 {
 	int i;

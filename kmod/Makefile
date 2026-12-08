@@ -1,5 +1,3 @@
-# Makefile - Kbuild makefile for /proc/timeshare Linux kernel module
-
 obj-m += timeshare_kmod.o
 
 KDIR ?= /lib/modules/$(shell uname -r)/build

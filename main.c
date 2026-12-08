@@ -1,12 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
-/*
- * Interactive entry point for the time-sharing system simulator
- *
- * Prompts the user for the number of worker processes and the Round-Robin
- * time quantum (in milliseconds), initializes the process table, runs the
- * signal/timer scheduler, and displays a final summary table.
- */
-
 #define _POSIX_C_SOURCE 200809L
 
 #include <ctype.h>
@@ -18,15 +9,6 @@
 
 #include "scheduler.h"
 
-/*
- * parse_bounded_int - Parse a strict integer string within [min_val, max_val]
- * @str:     Input string to parse
- * @min_val: Minimum allowed value (inclusive)
- * @max_val: Maximum allowed value (inclusive)
- * @out_val: Output pointer for parsed integer
- *
- * Return: 0 on valid input within bounds, -1 on error.
- */
 static int parse_bounded_int(const char *str, int min_val, int max_val,
 			     int *out_val)
 {
@@ -60,15 +42,6 @@ static int parse_bounded_int(const char *str, int min_val, int max_val,
 	return 0;
 }
 
-/*
- * prompt_int - Read and validate an integer parameter from stdin
- * @label:   Prompt message shown to the user
- * @min_val: Minimum allowed value
- * @max_val: Maximum allowed value
- * @out_val: Output pointer for validated integer
- *
- * Return: 0 on success, -1 on EOF or invalid input.
- */
 static int prompt_int(const char *label, int min_val, int max_val, int *out_val)
 {
 	char buf[128];
@@ -99,15 +72,6 @@ static int prompt_int(const char *label, int min_val, int max_val, int *out_val)
 	return 0;
 }
 
-/*
- * read_configuration - Obtain simulation parameters via CLI args or stdin
- * @argc:       Argument count from main()
- * @argv:       Argument vector from main()
- * @nr_procs:   Output pointer for number of processes
- * @quantum_ms: Output pointer for time quantum in milliseconds
- *
- * Return: 0 on success, -1 on invalid input.
- */
 static int read_configuration(int argc, char **argv, int *nr_procs,
 			      int *quantum_ms)
 {

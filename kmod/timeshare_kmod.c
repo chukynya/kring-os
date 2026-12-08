@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
-/* Kernel module for /proc/timeshare system call telemetry */
-
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -12,12 +9,10 @@
 #define PROC_NAME	"timeshare"
 #define EVENT_BUF_LEN	128
 
-/* Protects event_count and last_event across concurrent syscalls */
 static DEFINE_MUTEX(timeshare_lock);
 static int event_count;
 static char last_event[EVENT_BUF_LEN] = "none";
 
-/* Handle read() system calls on /proc/timeshare (e.g. cat /proc/timeshare) */
 static int timeshare_proc_show(struct seq_file *m, void *v)
 {
 	mutex_lock(&timeshare_lock);
@@ -33,7 +28,6 @@ static int timeshare_proc_open(struct inode *inode, struct file *file)
 	return single_open(file, timeshare_proc_show, NULL);
 }
 
-/* Handle write() system calls from user-space Round-Robin scheduler */
 static ssize_t timeshare_proc_write(struct file *file, const char __user *ubuf,
 				    size_t count, loff_t *ppos)
 {
@@ -69,7 +63,7 @@ static const struct proc_ops timeshare_proc_ops = {
 
 static int __init timeshare_kmod_init(void)
 {
-	if (!proc_create("timeshare", 0666, NULL, &timeshare_proc_ops))
+	if (!proc_create(PROC_NAME, 0666, NULL, &timeshare_proc_ops))
 		return -ENOMEM;
 
 	pr_info("timeshare_kmod: /proc/%s registered\n", PROC_NAME);
@@ -87,5 +81,5 @@ module_init(timeshare_kmod_init);
 module_exit(timeshare_kmod_exit);
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("OS Student");
-MODULE_DESCRIPTION("Time-Sharing Scheduler /proc System Call Integration");
+MODULE_AUTHOR("Henry");
+MODULE_DESCRIPTION("Round-Robin scheduler /proc telemetry module");

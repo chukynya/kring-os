@@ -1,5 +1,3 @@
-# Makefile - Build automation for UNIX Time-Sharing System Simulator
-
 CC	= gcc
 CFLAGS	= -Wall -Wextra -Werror -std=c11 -pedantic
 TARGET	= timeshare_sim
